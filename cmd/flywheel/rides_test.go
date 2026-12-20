@@ -45,14 +45,15 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("duration %s, want 21s", s.Duration)
 	}
 	// Values hold until the next sample: the 10 s at 200 W include the
-	// interval up to the first stopped sample, and so on.
-	if s.Moving != 16*time.Second {
-		t.Errorf("moving %s, want 16s", s.Moving)
+	// interval up to the first stopped sample, and so on. The bike coasts
+	// through the stop, so the clock doesn't.
+	if s.Moving != 21*time.Second || s.Pedalled != 16*time.Second {
+		t.Errorf("moving %s, pedalled %s; want 21s and 16s", s.Moving, s.Pedalled)
 	}
 	if want := (11*200 + 5*300) / 1000.0; !near(s.EnergyKJ, want) {
 		t.Errorf("energy %v kJ, want %v", s.EnergyKJ, want)
 	}
-	if want := (11*200 + 5*300) / 16.0; !near(s.AvgPower, want) {
+	if want := (11*200 + 5*300) / 21.0; !near(s.AvgPower, want) {
 		t.Errorf("avg power %v, want %v", s.AvgPower, want)
 	}
 	if s.MaxPower != 300 {
@@ -66,12 +67,58 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
-func TestSummarizeCapsGaps(t *testing.T) {
-	ss := ride(t0, steady(2, 100, 80)...)
-	ss[1].T = t0.Add(time.Minute) // the trainer went quiet
+func TestSummarizeLeavesGapsOut(t *testing.T) {
+	// 10 s of riding, a minute's silence (a pause), 10 s more.
+	ss := append(ride(t0, steady(11, 200, 90)...), ride(t0.Add(70*time.Second), steady(11, 200, 90)...)...)
 	s := summarize(ss, 75)
-	if s.Moving != maxGap || !near(s.EnergyKJ, 100*maxGap.Seconds()/1000) {
-		t.Errorf("moving %s, energy %v kJ: a gap should count as %s", s.Moving, s.EnergyKJ, maxGap)
+	if s.Moving != 20*time.Second || !near(s.EnergyKJ, 4) || s.Duration != 80*time.Second {
+		t.Errorf("moving %s of %s, %v kJ; want 20s of 1m20s and 4 kJ", s.Moving, s.Duration, s.EnergyKJ)
+	}
+	// The bike stood still through the pause: two starts from a standstill
+	// cover as much as one, twice.
+	if once := summarize(ss[:11], 75).DistanceKM; !near(s.DistanceKM, 2*once) {
+		t.Errorf("%v km, want twice the %v km of one half", s.DistanceKM, once)
+	}
+}
+
+func TestSummarizeCoasts(t *testing.T) {
+	// A minute at 250 W, then nothing: the clock runs until the bike has
+	// rolled out, and stops there.
+	s := summarize(ride(t0, append(steady(60, 250, 90), steady(600, 0, 0)...)...), 75)
+	coast := s.Moving - time.Minute
+	if coast < 20*time.Second || coast > 3*time.Minute {
+		t.Errorf("coasted for %s after a minute at 250 W", coast)
+	}
+	if s.Pedalled != time.Minute {
+		t.Errorf("pedalled %s, want 1m0s", s.Pedalled)
+	}
+}
+
+func TestRecorderRollsOutAndPauses(t *testing.T) {
+	r := newRecorder(testDB(t), "KICKR", 75)
+	ss := ride(t0, append(steady(20, 200, 90), steady(10, 0, 0)...)...)
+	for i := range ss[20:25] {
+		ss[20+i].rolling = true // the daemon's road model says so
+	}
+	for _, s := range ss {
+		r.add(s)
+	}
+	if d := r.live().Duration; d != 24*time.Second {
+		t.Errorf("the ride runs %s, want 24s: to the last rolling sample", d)
+	}
+	r.pause(true)
+	for _, s := range ride(t0.Add(time.Minute), steady(10, 200, 90)...) {
+		r.add(s)
+	}
+	if d := r.live().Duration; d != 24*time.Second {
+		t.Errorf("a paused ride grew to %s", d)
+	}
+	r.pause(false)
+	for _, s := range ride(t0.Add(2*time.Minute), steady(11, 200, 90)...) {
+		r.add(s)
+	}
+	if l := r.live(); l.Duration != 130*time.Second || l.Pedalled != 30*time.Second {
+		t.Errorf("after the pause: %s, %s pedalled; want 2m10s and 30s", l.Duration, l.Pedalled)
 	}
 }
 
@@ -155,8 +202,8 @@ func TestRecorderTrimsIdle(t *testing.T) {
 	if sum.ID == 0 {
 		t.Fatal("ride not saved")
 	}
-	if sum.Start != ss[5].T || sum.Duration != 16*time.Second || sum.Moving != 13*time.Second {
-		t.Errorf("ride %s +%s (%s moving), want %s +16s (13s moving)", sum.Start, sum.Duration, sum.Moving, ss[5].T)
+	if sum.Start != ss[5].T || sum.Duration != 16*time.Second || sum.Moving != 16*time.Second {
+		t.Errorf("ride %s +%s (%s moving), want %s +16s (16s moving, coasting through the stop)", sum.Start, sum.Duration, sum.Moving, ss[5].T)
 	}
 	if l := *live; l.ID != 0 {
 		t.Errorf("live summary has ID %d", l.ID)

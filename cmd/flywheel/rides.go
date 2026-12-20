@@ -17,9 +17,14 @@ import (
 // counted.
 const minRide = 10 * time.Second
 
-// maxGap caps how long one sample counts for: a longer silence means the
-// trainer stopped reporting, not that you held that power.
+// maxGap is the longest one sample counts for. A longer silence is time
+// off the clock: the ride was paused, or the trainer stopped reporting.
 const maxGap = 5 * time.Second
+
+// coastStop is the road speed, in m/s, below which the bike has stopped. A
+// real one rolls on for a long while at walking pace; calling that stopped
+// keeps a coast to about a minute.
+const coastStop = 1.0
 
 // migrations[v] takes the database from schema version v to v+1. Times are
 // unix milliseconds.
@@ -113,6 +118,10 @@ type sample struct {
 	HeartRate *int // bpm; nil without a strap or a recent reading from it
 	Mode      string
 	Target    int
+
+	// rolling says the bike was still moving on the road model, for the
+	// recorder: the ride runs on until it has rolled out. Not stored.
+	rolling bool
 }
 
 // pedalling goes by power alone: it drops to 0 the moment you stop, while
@@ -125,8 +134,9 @@ func (s sample) pedalling() bool {
 type rideSummary struct {
 	ID         int64         `json:"id,omitempty"` // 0 until saved
 	Start      time.Time     `json:"start"`
-	Duration   time.Duration `json:"duration"` // first to last pedal stroke
-	Moving     time.Duration `json:"moving"`
+	Duration   time.Duration `json:"duration"` // from the first pedal stroke until the bike last rolled
+	Moving     time.Duration `json:"moving"`   // pedalling or coasting, pauses left out
+	Pedalled   time.Duration `json:"-"`        // of Moving; what a ride needs minRide of
 	EnergyKJ   float64       `json:"energy_kj"`
 	AvgPower   float64       `json:"avg_power"`
 	MaxPower   int           `json:"max_power"`
@@ -139,7 +149,10 @@ type rideSummary struct {
 
 // summarize holds each value until the next sample, so a field the trainer
 // left out of one notification keeps its last value. Distance comes from
-// the road model for a rider of riderKG, starting from a standstill.
+// the road model for a rider of riderKG, starting from a standstill. The
+// clock runs while you pedal and while the bike coasts after, and not
+// through a silence longer than maxGap, from which the bike starts again
+// at a standstill.
 func summarize(ss []sample, riderKG float64) rideSummary {
 	if len(ss) == 0 {
 		return rideSummary{}
@@ -149,23 +162,29 @@ func summarize(ss []sample, riderKG float64) rideSummary {
 	var joules, metres, revs, cadenceSecs, beats, hrSecs float64
 	for i, s := range ss {
 		if i > 0 {
-			dt := min(s.T.Sub(ss[i-1].T), maxGap)
-			secs := dt.Seconds()
-			if power > 0 {
-				sum.Moving += dt
-				if cadence > 0 {
+			if dt := s.T.Sub(ss[i-1].T); dt > maxGap {
+				v = 0
+			} else {
+				secs := dt.Seconds()
+				if power > 0 || v > coastStop {
+					sum.Moving += dt
+				}
+				if power > 0 {
+					sum.Pedalled += dt
+				}
+				if power > 0 && cadence > 0 {
 					revs += cadence * secs
 					cadenceSecs += secs
 				}
+				if hr > 0 {
+					beats += hr * secs
+					hrSecs += secs
+				}
+				joules += power * secs
+				next := roadStep(v, power, riderKG, dt)
+				metres += (v + next) / 2 * secs
+				v = next
 			}
-			if hr > 0 {
-				beats += hr * secs
-				hrSecs += secs
-			}
-			joules += power * secs
-			next := roadStep(v, power, riderKG, dt)
-			metres += (v + next) / 2 * secs
-			v = next
 		}
 		if s.Power != nil {
 			power = float64(*s.Power)
@@ -207,8 +226,9 @@ type recorder struct {
 
 	mu       sync.Mutex // guards the fields below; never held across a db call
 	samples  []sample   // the ride so far, from its first pedal stroke
-	last     int        // index of the last pedal stroke
+	last     int        // index of the last sample the bike was moving at
 	finished bool
+	paused   bool
 
 	flushMu sync.Mutex // serialises flush and finish; guards the fields below
 	id      int64      // 0 until the ride is in the database
@@ -225,13 +245,21 @@ func newRecorder(db *sql.DB, trainer string, riderKG float64) *recorder {
 func (r *recorder) add(s sample) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.finished || (len(r.samples) == 0 && !s.pedalling()) {
+	if r.finished || r.paused || (len(r.samples) == 0 && !s.pedalling()) {
 		return
 	}
 	r.samples = append(r.samples, s)
-	if s.pedalling() {
+	if s.pedalling() || s.rolling {
 		r.last = len(r.samples) - 1
 	}
+}
+
+// pause stops or restarts the clock: samples in between are dropped, which
+// leaves the silence that summarize reads as time off it.
+func (r *recorder) pause(on bool) {
+	r.mu.Lock()
+	r.paused = on
+	r.mu.Unlock()
 }
 
 // live summarises the ride so far, or returns nil before the first stroke.
@@ -256,7 +284,7 @@ func (r *recorder) flush() error {
 func (r *recorder) flushLocked() error {
 	r.mu.Lock()
 	var todo []sample
-	if r.id != 0 || (len(r.samples) > 0 && summarize(r.samples[:r.last+1], r.riderKG).Moving >= minRide) {
+	if r.id != 0 || (len(r.samples) > 0 && summarize(r.samples[:r.last+1], r.riderKG).Pedalled >= minRide) {
 		// add only appends, so these elements won't change under us.
 		todo = r.samples[r.written : r.last+1]
 	}

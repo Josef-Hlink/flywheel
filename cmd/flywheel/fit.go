@@ -132,6 +132,7 @@ type trackPoint struct {
 	hr      int64   // bpm, -1 if unknown
 	speed   float64 // m/s
 	dist    float64 // m
+	resumed bool    // the clock was stopped before this point
 }
 
 // track walks the samples as summarize does, holding each value until the
@@ -143,10 +144,13 @@ func track(ss []sample, riderKG float64) []trackPoint {
 	p := trackPoint{power: -1, cadence: -1, hr: -1}
 	for i, s := range ss {
 		if i > 0 {
-			dt := min(s.T.Sub(ss[i-1].T), maxGap)
-			next := roadStep(v, power, riderKG, dt)
-			metres += (v + next) / 2 * dt.Seconds()
-			v = next
+			if dt := s.T.Sub(ss[i-1].T); dt > maxGap {
+				v, p.resumed = 0, true
+			} else {
+				next := roadStep(v, power, riderKG, dt)
+				metres += (v + next) / 2 * dt.Seconds()
+				v = next
+			}
 		}
 		if s.Power != nil {
 			power = float64(*s.Power)
@@ -161,10 +165,12 @@ func track(ss []sample, riderKG float64) []trackPoint {
 		}
 		p.unix, p.speed, p.dist = s.T.Unix(), v, metres
 		if n := len(out); n > 0 && out[n-1].unix == p.unix {
+			p.resumed = p.resumed || out[n-1].resumed
 			out[n-1] = p
 		} else {
 			out = append(out, p)
 		}
+		p.resumed = false
 	}
 	return out
 }
@@ -225,7 +231,12 @@ func encodeFIT(ss []sample, riderKG float64) ([]byte, error) {
 
 	var maxSpeed float64
 	var maxCadence int64 = -1
-	for _, p := range pts {
+	for i, p := range pts {
+		if p.resumed && i > 0 {
+			// A pause, as a bike computer writes one.
+			w.msg(fitEvent, fu32(253, ts(pts[i-1].unix)), fe(0, 0), fe(1, 4))
+			w.msg(fitEvent, fu32(253, ts(p.unix)), fe(0, 0), fe(1, 0))
+		}
 		maxSpeed = max(maxSpeed, p.speed)
 		maxCadence = max(maxCadence, p.cadence)
 		w.msg(fitRecord,

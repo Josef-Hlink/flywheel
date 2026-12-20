@@ -44,6 +44,7 @@ type daemon struct {
 	mu      sync.Mutex // guards the fields below; held only briefly
 	mode    string
 	target  int
+	paused  bool
 	last    map[string]int // the latest target of each mode
 	bike    bikeData
 	watts   float64 // last reported power, held while a notification lacks it
@@ -214,6 +215,9 @@ func (d *daemon) start(name string, scanFor time.Duration, useClick, useHR bool)
 	return ln, nil
 }
 
+// pauseWatts is what ERG holds while paused, if the target is above it.
+const pauseWatts = 50
+
 // stop asks run to shut down. Safe from BLE callbacks: it never blocks.
 func (d *daemon) stop(reason string) {
 	select {
@@ -254,6 +258,10 @@ func (d *daemon) onBikeData(b []byte) {
 	if !d.updated.IsZero() {
 		d.road = roadStep(d.road, d.watts, d.rider.weight(), min(s.T.Sub(d.updated), maxGap))
 	}
+	if d.paused {
+		d.road = 0 // the bike stands still for as long as the clock does
+	}
+	s.rolling = d.road > coastStop
 	if bd.Power != nil {
 		d.watts = float64(*bd.Power)
 	}
@@ -388,7 +396,39 @@ func (d *daemon) handle(req request) (*status, error) {
 		d.mu.Lock()
 		d.mode, d.target, d.active = req.Mode, req.Value, time.Now()
 		d.last[req.Mode] = req.Value
+		d.paused = false // the target just sent is the real one again
 		d.mu.Unlock()
+		d.rec.pause(false)
+		return d.status(), nil
+
+	case "pause":
+		d.ctl.Lock()
+		defer d.ctl.Unlock()
+		if d.released {
+			return nil, errors.New("disconnecting")
+		}
+		d.mu.Lock()
+		on, mode, target := !d.paused, d.mode, d.target
+		d.mu.Unlock()
+		// ERG would hold its watts against the first strokes after a stop;
+		// a pause eases it, and the way back restores it.
+		if mode == modeERG && d.started {
+			watts := target
+			if on {
+				watts = max(min(target, pauseWatts), int(d.power.Min))
+			}
+			if _, err := d.t.control(encodePower(int16(watts))...); err != nil {
+				return nil, err
+			}
+		}
+		log.Printf("paused: %t", on)
+		d.mu.Lock()
+		d.paused, d.active = on, time.Now()
+		if on {
+			d.road = 0
+		}
+		d.mu.Unlock()
+		d.rec.pause(on)
 		return d.status(), nil
 
 	case "disconnect":
@@ -420,6 +460,7 @@ func (d *daemon) status() *status {
 		pod = d.click.status()
 	}
 	st := &status{
+		Paused:  d.paused,
 		Click:   pod,
 		Ride:    ride,
 		Trainer: d.t.name,

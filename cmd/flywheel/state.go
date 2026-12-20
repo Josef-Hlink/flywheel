@@ -118,7 +118,7 @@ func saveJSON(dir func() (string, error), name string, v any) error {
 // Socket protocol: one JSON request and one JSON response per connection.
 
 type request struct {
-	Cmd   string `json:"cmd"`            // status, set, disconnect
+	Cmd   string `json:"cmd"`            // status, set, pause, disconnect
 	Mode  string `json:"mode,omitempty"` // set: erg or resistance
 	Value int    `json:"value,omitempty"`
 }
@@ -140,11 +140,12 @@ type status struct {
 	Target  int           `json:"target"` // W in ERG, % in resistance mode
 	Power   *int16        `json:"power,omitempty"`
 	Cadence *float64      `json:"cadence,omitempty"`
-	Speed   *float64      `json:"speed,omitempty"` // km/h on the road model, not the trainer's
-	Updated time.Time     `json:"updated"`         // last Indoor Bike Data
-	Idle    time.Duration `json:"idle"`            // auto-disconnect after this long without pedalling
-	Click   string        `json:"click,omitempty"` // searching or connected, if a Zwift Click pod was asked for
-	Heart   string        `json:"heart,omitempty"` // likewise for a heart rate strap
+	Speed   *float64      `json:"speed,omitempty"`  // km/h on the road model, not the trainer's
+	Updated time.Time     `json:"updated"`          // last Indoor Bike Data
+	Idle    time.Duration `json:"idle"`             // auto-disconnect after this long without pedalling
+	Click   string        `json:"click,omitempty"`  // searching or connected, if a Zwift Click pod was asked for
+	Heart   string        `json:"heart,omitempty"`  // likewise for a heart rate strap
+	Paused  bool          `json:"paused,omitempty"` // the clock is stopped and ERG eased, until pause again or a new target
 	// HeartRate is in bpm, nil without a recent reading from the strap.
 	HeartRate *int `json:"heart_rate,omitempty"`
 	// Ride is the ride so far, nil before the first pedal stroke. In the

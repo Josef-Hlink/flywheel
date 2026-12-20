@@ -39,7 +39,7 @@ func TestRenderRideFits(t *testing.T) {
 	views["over the goal"] = v
 
 	for name, v := range views {
-		for _, size := range [][2]int{{1, 1}, {20, 2}, {37, 4}, {38, 11}, {40, 12}, {60, 15}, {210, 52}} {
+		for _, size := range [][2]int{{1, 1}, {20, 2}, {37, 4}, {38, 11}, {38, 12}, {40, 13}, {60, 16}, {210, 52}} {
 			w, h := size[0], size[1]
 			lines := renderRide(v, w, h)
 			if len(lines) > h {
@@ -53,7 +53,7 @@ func TestRenderRideFits(t *testing.T) {
 		}
 	}
 	if os.Getenv("FLYWHEEL_PREVIEW") != "" {
-		for _, size := range [][2]int{{58, 15}, {44, 12}, {44, 4}} {
+		for _, size := range [][2]int{{58, 16}, {44, 13}, {44, 4}} {
 			os.Stdout.WriteString(strings.Join(renderRide(testRideView(), size[0], size[1]), "\n") + "\n\n")
 		}
 	}
@@ -64,6 +64,26 @@ func TestRenderRideShowsThePendingTarget(t *testing.T) {
 	v.pending, v.wantMode, v.wantValue = true, modeERG, 175
 	if got := strings.Join(renderRide(v, 60, 15), "\n"); !strings.Contains(got, "ERG 175 W") {
 		t.Errorf("no pending target in:\n%s", got)
+	}
+}
+
+func TestRenderRideTellsTheClocksApart(t *testing.T) {
+	v := testRideView()
+	v.st.Ride.Start = v.now.Add(-30 * time.Minute)
+	got := strings.Join(renderRide(v, 60, 16), "\n")
+	for _, want := range []string{"24:10", "30:00", "5:50", "Z1"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in:\n%s", want, got)
+		}
+	}
+	zero, coast := int16(0), 20.0
+	v.st.Power, v.st.Speed = &zero, &coast
+	if got := strings.Join(renderRide(v, 60, 16), "\n"); !strings.Contains(got, "coasting") {
+		t.Errorf("not coasting at 20 km/h without power:\n%s", got)
+	}
+	v.st.Paused = true
+	if got := strings.Join(renderRide(v, 60, 16), "\n"); !strings.Contains(got, "paused") {
+		t.Errorf("not paused:\n%s", got)
 	}
 }
 

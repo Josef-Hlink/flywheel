@@ -12,23 +12,23 @@ func TestOverlayCells(t *testing.T) {
 		st   status
 		want []string
 	}{
-		{"nothing yet", status{}, []string{"–", "–", "–", "–", "–", "–"}},
+		{"nothing yet", status{}, []string{"–", "–", "–", "–", "–", "–", "–"}},
 		{
 			"riding in ERG",
 			status{
 				Mode: modeERG, Target: 200, Power: &power, Cadence: &cadence, Speed: &speed, Updated: time.Now(),
-				Ride: &rideSummary{Moving: 754 * time.Second, DistanceKM: 7.26},
+				Ride: &rideSummary{Moving: 754 * time.Second, Duration: 800 * time.Second, DistanceKM: 7.26},
 			},
-			[]string{"201", "92", "33.9", "200", "12:34", "7.3"},
+			[]string{"201", "92", "33.9", "200", "12:34", "13:20", "7.3"},
 		},
 		{
 			"stale data keeps the target and the ride",
 			status{
 				Mode: modeResistance, Target: 30, Power: &power, Cadence: &cadence, Speed: &speed,
 				Updated: time.Now().Add(-time.Minute),
-				Ride:    &rideSummary{Moving: 65 * time.Second, DistanceKM: 0.5},
+				Ride:    &rideSummary{Moving: 65 * time.Second, Duration: 65 * time.Second, DistanceKM: 0.5},
 			},
-			[]string{"–", "–", "–", "30%", "1:05", "0.5"},
+			[]string{"–", "–", "–", "30%", "1:05", "1:05", "0.5"},
 		},
 	}
 	for _, tt := range tests {
@@ -47,7 +47,7 @@ func TestOverlayCells(t *testing.T) {
 func TestOverlayHeartRate(t *testing.T) {
 	bpm := 142
 	cells := overlayCells(&status{Heart: "connected", HeartRate: &bpm}, 0)
-	if len(cells) != 7 || cells[1].label != "BPM" || cells[1].value != "142" {
+	if len(cells) != 8 || cells[1].label != "BPM" || cells[1].value != "142" {
 		t.Errorf("cells with a strap: %v", cells)
 	}
 	if cells := overlayCells(&status{Heart: "searching"}, 0); cells[1].label != "BPM" || cells[1].value != overlayBlank {
@@ -105,12 +105,58 @@ func TestOverlayHistory(t *testing.T) {
 func TestOverlayCountsDown(t *testing.T) {
 	st := status{Ride: &rideSummary{Moving: 24*time.Minute + 10*time.Second}}
 	for goal, want := range map[time.Duration]string{
-		0:                "TIME",
+		0:                "MOVING",
 		time.Hour:        "35:50 LEFT",
 		20 * time.Minute: "DONE +4:10",
 	} {
 		if c := overlayCells(&st, goal)[4]; c.label != want || c.value != "24:10" {
 			t.Errorf("goal %s: %q over %q, want 24:10 over %q", goal, c.value, c.label, want)
 		}
+	}
+}
+
+func TestOverlayElapsedRunsOn(t *testing.T) {
+	// Stopped for a while: the moving time stands, the elapsed doesn't.
+	st := status{Ride: &rideSummary{Start: time.Now().Add(-10 * time.Minute), Moving: 4 * time.Minute, Duration: 4 * time.Minute}}
+	cells := overlayCells(&st, 0)
+	if m, e := cells[4], cells[5]; m.value != "4:00" || e.label != "ELAPSED" || e.value != "10:00" {
+		t.Errorf("moving %q, %s %q; want 4:00 and ELAPSED 10:00", m.value, e.label, e.value)
+	}
+	st.Paused = true
+	if m := overlayCells(&st, time.Hour)[4]; m.label != "PAUSED" || m.tint != overlayHeat {
+		t.Errorf("paused: %q tinted %06x", m.label, m.tint)
+	}
+}
+
+func TestOverlayZones(t *testing.T) {
+	power, bpm := int16(200), 172
+	st := status{Power: &power, Updated: time.Now(), Heart: "connected", HeartRate: &bpm}
+	cells := overlayCells(&st, 0)
+	overlayZones(cells, rider{FTP: 300, MaxHR: 200})
+	if w := cells[0]; w.label != "W · Z2" || w.tint != 0x4c8dff || len(w.bands) != 7 {
+		t.Errorf("200 W of 300: %q tinted %06x, %d bands", w.label, w.tint, len(w.bands))
+	}
+	if h := cells[1]; h.label != "BPM · Z4" || h.tint != 0xb5872a || len(h.bands) != 5 {
+		t.Errorf("172 bpm of 200: %q tinted %06x, %d bands", h.label, h.tint, len(h.bands))
+	}
+	// A band starts where its zone does.
+	for _, b := range cells[0].bands[1:] {
+		below, _ := powerZone(int(b.from), 300)
+		above, _ := powerZone(int(b.from)+1, 300)
+		if above.N != below.N+1 || above.rgb() != b.colour {
+			t.Errorf("the band from %.1f W: zone %d below it, %d above", b.from, below.N, above.N)
+		}
+	}
+	// The graph keeps its history whatever the label says.
+	var h overlayHistory
+	h.add(&st, cells)
+	if len(cells[0].graph) != 1 {
+		t.Errorf("a zoned cell's graph: %v", cells[0].graph)
+	}
+
+	plain := overlayCells(&st, 0)
+	overlayZones(plain, rider{})
+	if plain[0].label != "W" || plain[0].tint != 0 || plain[0].bands != nil {
+		t.Errorf("without an FTP: %+v", plain[0])
 	}
 }

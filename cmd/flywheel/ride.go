@@ -32,6 +32,7 @@ func rideCmd(args []string) error {
 	o.flags(fs)
 	fs.Set("idle", rideIdle.String()) // a long ride has room for a real break
 	goal := fs.Duration("for", time.Hour, "the ride's length, for the progress bar (0: none)")
+	window := fs.Duration("graph", overlayWindow, "how far back the graph goes")
 	overlay := fs.Bool("overlay", false, "float the live figures over the screen while you ride (macOS)")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: flywheel ride [flags] [150w | 30%]   (flags first; the target starts once you're connected)")
@@ -71,7 +72,7 @@ func rideCmd(args []string) error {
 	}
 
 	if *overlay {
-		stop, err := startOverlay("-for", goal.String())
+		stop, err := startOverlay("-for", goal.String(), "-graph", window.String())
 		if err != nil {
 			fmt.Printf("no overlay: %v\n", err)
 		} else {
@@ -88,7 +89,7 @@ func rideCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	s := &rideScreen{ftp: who.FTP, goal: *goal, opts: o, starts: map[int64]bool{}, kick: make(chan struct{}, 1)}
+	s := &rideScreen{ftp: who.FTP, maxHR: who.MaxHR, window: *window, goal: *goal, opts: o, starts: map[int64]bool{}, kick: make(chan struct{}, 1)}
 	end := s.loop(fd)
 	fmt.Print("\033[?25h\033[?1049l")
 	term.Restore(fd, old)
@@ -142,13 +143,16 @@ type rideScreen struct {
 
 	st      *status
 	lost    bool
-	ftp     int       // the rider's, for zones; 0 if unset
-	hist    []float64 // power at every sample of the ride
-	last    time.Time // the sample hist ends on
-	typed   string    // digits of a target being typed
-	confirm bool      // asked whether to end the ride
-	note    string    // the last error, until the next key
-	rang    bool      // the bell for the goal has gone
+	ftp     int // the rider's, for zones; 0 if unset
+	maxHR   int
+	window  time.Duration // how far back the graph goes
+	hist    []float64     // power at every sample in the window
+	times   []time.Time   // when, each as long as hist
+	last    time.Time     // the sample hist ends on
+	typed   string        // digits of a target being typed
+	confirm bool          // asked whether to end the ride
+	note    string        // the last error, until the next key
+	rang    bool          // the bell for the goal has gone
 
 	// The target the keys ask for. setter sends the latest one, so holding
 	// an arrow doesn't queue a write per repeat.
@@ -218,7 +222,12 @@ func (s *rideScreen) poll() {
 	s.starts[st.Ride.Start.UnixMilli()] = true
 	if st.Updated.After(s.last) && st.Power != nil {
 		s.last = st.Updated
-		s.hist = append(s.hist, float64(*st.Power))
+		s.hist, s.times = append(s.hist, float64(*st.Power)), append(s.times, st.Updated)
+		old := 0
+		for st.Updated.Sub(s.times[old]) > s.window {
+			old++
+		}
+		s.hist, s.times = s.hist[old:], s.times[old:]
 	}
 }
 
@@ -265,18 +274,23 @@ func (s *rideScreen) setter() {
 // that in percent otherwise. From nothing it starts ERG gently.
 func (s *rideScreen) nudge(watts int) {
 	mode, value := s.target()
+	s.set(nudged(mode, value, watts))
+}
+
+// nudged is the target a step of that many watts leads to from the given
+// one. The steps stop at rideMaxWatts; a target already above it stays.
+func nudged(mode string, value, watts int) (string, int) {
 	switch mode {
 	case "":
-		s.set(modeERG, rideStartWatts)
+		return modeERG, rideStartWatts
 	case modeERG:
 		next := max(0, value+watts)
 		if watts > 0 {
 			next = max(value, min(next, rideMaxWatts))
 		}
-		s.set(mode, next)
-	default:
-		s.set(mode, min(100, max(0, value+watts/5)))
+		return mode, next
 	}
+	return mode, min(100, max(0, value+watts/5))
 }
 
 // key handles one key and reports whether to leave, and if so whether that
@@ -299,6 +313,12 @@ func (s *rideScreen) key(k string) (done, end bool) {
 	case "r", "R":
 		if s.lost {
 			s.reconnect()
+		}
+	case " ", "p", "P":
+		if !s.lost {
+			if _, err := call(request{Cmd: "pause"}); err != nil {
+				s.note = err.Error()
+			}
 		}
 	case "up", "k":
 		s.nudge(5)
@@ -354,7 +374,7 @@ func (s *rideScreen) reconnect() {
 func (s *rideScreen) view() rideView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := rideView{ftp: s.ftp, st: s.st, lost: s.lost, goal: s.goal, hist: s.hist, typed: s.typed, confirm: s.confirm, note: s.note, now: time.Now()}
+	v := rideView{ftp: s.ftp, maxHR: s.maxHR, st: s.st, lost: s.lost, goal: s.goal, hist: s.hist, typed: s.typed, confirm: s.confirm, note: s.note, now: time.Now()}
 	if s.dirty {
 		v.pending, v.wantMode, v.wantValue = true, s.wantMode, s.wantValue
 	}
@@ -415,6 +435,7 @@ type rideView struct {
 	note    string
 	now     time.Time
 	ftp     int // W, 0 if unknown
+	maxHR   int // bpm, likewise
 
 	pending   bool // a target is on its way to the trainer
 	wantMode  string
@@ -591,8 +612,12 @@ func renderRide(v rideView, w, h int) []string {
 		state = cRed + "● no data" + cReset
 	case st.Ride == nil:
 		state = cDim + "pedal to start" + cReset
+	case st.Paused:
+		state = cHeat + "‖ paused" + cDim + "  space rides on" + cReset
+	case power == 0 && speed > coastStop*3.6:
+		state = cDim + "coasting" + cReset
 	case power == 0:
-		state = cYellow + "‖ paused" + cReset
+		state = cYellow + "■ stopped" + cReset
 	}
 	if st.Click == "connected" {
 		state = cSteel + "◆ " + cReset + state
@@ -602,7 +627,12 @@ func renderRide(v rideView, w, h int) []string {
 	if st.Heart != "" {
 		bpm = cDim + " -- bpm" + cReset
 		if st.HeartRate != nil {
-			bpm = cRed + fmt.Sprintf("%3d", *st.HeartRate) + cDim + " bpm" + cReset
+			hc := "\033[38;2;250;65;96m" // --viz-hr, until there's a zone to say more
+			zn := ""
+			if z, ok := hrZone(*st.HeartRate, v.maxHR); ok {
+				hc, zn = z.ansi(), fmt.Sprintf(" Z%d", z.N)
+			}
+			bpm = hc + fmt.Sprintf("%3d", *st.HeartRate) + cDim + " bpm" + hc + zn + cReset
 		}
 	}
 
@@ -620,7 +650,7 @@ func renderRide(v rideView, w, h int) []string {
 		return left + " " + bar(float64(ride.Moving)/float64(v.goal), max(4, width-visible(left)-visible(right)-2), colour) + " " + right
 	}
 
-	foot := cDim + "↑↓ 5 " + unit + "  ←→ 25  type 150⏎  q end  d detach" + cReset
+	foot := cDim + "↑↓ 5 " + unit + "  ←→ 25  150⏎  space pause  q end  d detach" + cReset
 	switch {
 	case v.confirm:
 		foot = cYellow + "end the ride and save it?  y / n" + cReset
@@ -634,7 +664,20 @@ func renderRide(v rideView, w, h int) []string {
 
 	inner := min(w-2, 56)
 	var lines []string
-	if w < 38 || h < 11 {
+	// Both clocks, and what the difference went to.
+	times := cDim + "no ride yet" + cReset
+	if st.Ride != nil {
+		elapsed := ride.Duration
+		if !ride.Start.IsZero() {
+			elapsed = v.now.Sub(ride.Start)
+		}
+		times = cDim + "moving " + cText + clock(ride.Moving) + cDim + "  elapsed " + cText + clock(elapsed) + cReset
+		if off := elapsed - ride.Moving; off >= time.Second {
+			times += cDim + "  stopped " + clock(off) + cReset
+		}
+	}
+
+	if w < 38 || h < 12 {
 		// Compact: what you'd glance at, in as many lines as there are.
 		right := cText + fmt.Sprintf("%.0f rpm  %.1f km/h", cadence, speed) + cReset
 		if bpm != "" {
@@ -671,9 +714,9 @@ func renderRide(v rideView, w, h int) []string {
 			lines = append(lines, spread(left, side[r], inner))
 		}
 		lines = append(lines, "")
-		if rows := min(h-11, 4); rows > 0 && len(v.hist) > 0 {
-			// Half the average is the floor, so a steady ride's small moves
-			// show; a pause still drops to nothing.
+		if rows := min(h-12, 4); rows > 0 && len(v.hist) > 0 {
+			// Half the average is the floor, so a steady effort's small
+			// moves show; a stop still drops to nothing.
 			var sum, top float64
 			for _, p := range v.hist {
 				sum += p
@@ -682,7 +725,7 @@ func renderRide(v rideView, w, h int) []string {
 			floor := sum / float64(len(v.hist)) / 2
 			lines = append(lines, graph(v.hist, inner, rows, floor, max(top, floor+50), cPower)...)
 		}
-		lines = append(lines, clockLine(inner), foot)
+		lines = append(lines, clockLine(inner), times, foot)
 	}
 
 	pad := strings.Repeat(" ", max(0, (w-inner)/2))

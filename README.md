@@ -60,8 +60,9 @@ disconnected from KICKR CORE 7146
 saved ride 2: 0:24 (0:52 elapsed), avg 232 W, max 305 W, 6 kJ, 93 rpm, 0.3 km
 ```
 
-The clock is moving time and pauses while you're off the bike. A stop prints
-a single line rather than one per second.
+The clock is moving time: it runs while you pedal and while the bike rolls
+out after, and stops with it. A stop prints a single line rather than one
+per second.
 
 ## Install
 
@@ -95,6 +96,8 @@ flywheel ride 150w     # ride at a dashboard, towards a goal
 flywheel rides         # your latest rides
 flywheel fit           # your latest ride as a FIT file, for Garmin Connect or Strava
 flywheel weight 72     # your weight in kg, for road speed (default 75)
+flywheel ftp 250       # your FTP, for power zones
+flywheel maxhr 185     # your maximum heart rate, for heart rate zones
 ```
 
 At the `train` prompt:
@@ -105,6 +108,7 @@ At the `train` prompt:
 | `30%`     | resistance mode at 30%                              |
 | `220`     | a new target in the current mode (ERG if none yet)  |
 | `+10` `-5` | nudge the current target                           |
+| `p`       | pause: stop the clock and ease ERG; again to ride on |
 | `s`       | the ride so far                                     |
 | `q`       | leave (or ctrl-d)                                   |
 
@@ -116,15 +120,17 @@ flywheel connect       # connect in the background
 flywheel set 250W      # ERG target
 flywheel set 30%       # resistance level
 flywheel status -w     # one live line, with peak power
+flywheel pause         # stop the clock and ease ERG to 50 W; again to ride on
 flywheel disconnect    # release the trainer
 ```
 
 ### A dashboard: `ride`
 
 `flywheel ride` is `train` on one screen that redraws in place: your power in
-large digits, coloured by how it sits against the ERG target, with cadence,
-speed, distance and a graph of the ride beside it, and a progress bar for the
-ride's length.
+large digits, in the colour of its zone, with cadence, speed and distance
+beside it, a graph of the last two minutes (`-graph 1m` changes that), a
+progress bar for the ride's length, and the moving and elapsed time side by
+side.
 
 ```bash
 flywheel ride 150w            # an hour in ERG at 150 W
@@ -142,6 +148,7 @@ clock.
 | `→` `←`      | 25 W up or down (5%)                             |
 | `180` enter  | a new target in the current mode                 |
 | `180w` `30%` | a new target in ERG, or in resistance mode       |
+| space        | pause, and ride on                               |
 | `q`          | end the ride, after a `y`                        |
 | `d`          | leave the screen; `flywheel ride` comes back     |
 
@@ -213,9 +220,12 @@ like a Polar H9, has to be free: close the app on your phone that holds it.
 ### Overlay: watch something while you ride
 
 On macOS, `-overlay` on `train` or `ride` keeps your power, cadence, speed,
-target, moving time and distance in a corner of the screen, on top of
-everything, a full-screen video included. Power, cadence, speed and, with
-`-hr`, your heart rate each get a small graph of the last ten minutes:
+target, moving and elapsed time and distance in a corner of the screen, on
+top of everything, a full-screen video included. Power, cadence, speed and,
+with `-hr`, your heart rate each get a small graph of the last two minutes.
+Once flywheel knows your FTP and maximum heart rate, the power and the heart
+rate wear the colour of their zone, and their graphs are shaded with the
+zones they pass through:
 
 ```bash
 flywheel train -overlay
@@ -225,7 +235,19 @@ Clicks go straight through it, and it leaves when you do. `flywheel overlay`
 shows the same thing on its own, for use next to `connect`, and takes the
 placement: `-at top-left` (or `top-right`, the default, `bottom-left`,
 `bottom-right`), `-scale 1.5` for a bigger one, and `-screen 2` for another
-display. `-for 1h` counts the time down to a ride's length. Ctrl-c closes it.
+display. `-for 1h` counts the time down to a ride's length, and `-graph 1m`
+sets how far back the graphs go. Ctrl-c closes it.
+
+While the overlay is up it takes a few keys whatever app has the keyboard,
+so the video can keep it:
+
+| key                  | does                         |
+| -------------------- | ---------------------------- |
+| ctrl-option-`↑` `↓`  | 5 W up or down (1%)          |
+| ctrl-option-`→` `←`  | 25 W up or down (5%)         |
+| ctrl-option-space    | pause, and ride on           |
+
+`-keys=false` leaves them alone.
 
 ## How it works
 
@@ -236,8 +258,9 @@ outlive single commands. The process releases the trainer and exits after
 5 minutes without pedalling (`-idle` changes that).
 
 **Rides.** Each connection records at most one ride, from your first pedal
-stroke to your last, pauses included. A ride is kept once it has 10 seconds of
-pedalling. It goes into `~/.local/share/flywheel/rides.db` (or under
+stroke until the bike last rolled, stops included. The moving time leaves
+the stops out, and anything you paused. A ride is kept once it has 10
+seconds of pedalling. It goes into `~/.local/share/flywheel/rides.db` (or under
 `$XDG_DATA_HOME`): a summary in `rides`, and every sample in `samples` with
 the target at that moment. Writes happen every 5 seconds, so a crash loses
 seconds rather than the ride.

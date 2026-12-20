@@ -28,6 +28,7 @@ commands:
   status [-w]   show the connection, mode and live power/cadence (-w: keep watching)
   set 250W      ERG mode: hold 250 W whatever your cadence or gear
   set 30%       resistance mode: fixed resistance, shift to change effort
+  pause         stop the clock and ease ERG to 50 W; again to ride on
   disconnect    release the trainer and stop the background process
   train         ride at a prompt: type 250w, 30% or +10 while your data scrolls by
                 (connects first if need be, and then disconnects when you leave)
@@ -72,6 +73,8 @@ func main() {
 		err = statusCmd(os.Args[2:])
 	case "set":
 		err = setCmd(os.Args[2:])
+	case "pause":
+		err = pauseCmd(os.Args[2:])
 	case "disconnect":
 		err = disconnectCmd(os.Args[2:])
 	case "train":

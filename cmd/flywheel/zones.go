@@ -57,6 +57,45 @@ var hrZones = []struct {
 	{0, "maximum"},
 }
 
+// zoneBand is a zone as a stretch of a graph's scale: from its floor up to
+// the next band's.
+type zoneBand struct {
+	from   float64
+	colour uint32 // 0xRRGGBB
+}
+
+func (z zone) rgb() uint32 {
+	return uint32(z.R)<<16 | uint32(z.G)<<8 | uint32(z.B)
+}
+
+// powerBands are the power zones' floors in watts for that FTP, lowest
+// first, or nil without one.
+func powerBands(ftp int) []zoneBand {
+	if ftp <= 0 {
+		return nil
+	}
+	bands := []zoneBand{{0, zone{R: zoneColours[0][0], G: zoneColours[0][1], B: zoneColours[0][2]}.rgb()}}
+	for i, pz := range powerZones[:len(powerZones)-1] {
+		c := zoneColours[i+1]
+		// Half a percent up: where powerZone's rounding tips over.
+		bands = append(bands, zoneBand{(float64(pz.upTo) + 0.5) / 100 * float64(ftp), zone{R: c[0], G: c[1], B: c[2]}.rgb()})
+	}
+	return bands
+}
+
+// hrBands are the heart rate zones' floors in bpm for that maximum.
+func hrBands(maxHR int) []zoneBand {
+	if maxHR <= 0 {
+		return nil
+	}
+	bands := []zoneBand{{0, zone{R: zoneColours[0][0], G: zoneColours[0][1], B: zoneColours[0][2]}.rgb()}}
+	for i, hz := range hrZones[:len(hrZones)-1] {
+		c := zoneColours[i+1]
+		bands = append(bands, zoneBand{(float64(hz.upTo) + 0.5) / 100 * float64(maxHR), zone{R: c[0], G: c[1], B: c[2]}.rgb()})
+	}
+	return bands
+}
+
 // powerZone is the zone watts falls in for a rider with that FTP. ok is
 // false without an FTP, or while not pedalling.
 func powerZone(watts, ftp int) (z zone, ok bool) {

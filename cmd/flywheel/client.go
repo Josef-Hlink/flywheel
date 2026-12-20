@@ -270,6 +270,23 @@ func parseTarget(s string) (mode string, value int, err error) {
 	return mode, value, nil
 }
 
+// pauseCmd stops the clock and eases ERG, or undoes that.
+func pauseCmd(args []string) error {
+	st, err := call(request{Cmd: "pause"})
+	if err != nil {
+		return err
+	}
+	fmt.Println(pauseLine(st))
+	return nil
+}
+
+func pauseLine(st *status) string {
+	if st.Paused {
+		return "paused: the clock is stopped; pause again, or a new target, rides on"
+	}
+	return "riding on, " + describeMode(st.Mode, st.Target)
+}
+
 func disconnectCmd(args []string) error {
 	return disconnect()
 }

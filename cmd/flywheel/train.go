@@ -18,6 +18,7 @@ const trainHelp = `  250w     ERG: hold 250 W
   30%      resistance mode at 30%
   220      new target in the current mode (ERG if none yet)
   +10 -5   nudge the current target
+  p        pause: stop the clock and ease ERG, and again to ride on
   s        the ride so far
   q        leave (or ctrl-d)
 `
@@ -196,6 +197,14 @@ func do(out io.Writer, cmd string) (quit bool, err error) {
 	st, err := call(request{Cmd: "status"})
 	if err != nil {
 		return false, err
+	}
+	if cmd == "p" || cmd == "pause" {
+		st, err := call(request{Cmd: "pause"})
+		if err != nil {
+			return false, err
+		}
+		fmt.Fprintln(out, pauseLine(st))
+		return false, nil
 	}
 	if cmd == "s" || cmd == "status" {
 		if st.Ride == nil {

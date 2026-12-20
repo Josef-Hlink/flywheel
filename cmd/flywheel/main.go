@@ -32,6 +32,9 @@ commands:
   train         ride at a prompt: type 250w, 30% or +10 while your data scrolls by
                 (connects first if need be, and then disconnects when you leave)
                 -click: a Zwift Click v2's A/B/Y/Z pod nudges the target too
+                -overlay: with the overlay below, for as long as you ride
+  overlay       float your live figures over the screen, full-screen video
+                included (macOS; -at top-left, -scale 1.5, -screen 2)
   rides [-n 20] list your latest rides
   weight [kg]   show or set your weight, for road speed (default 75 kg)
   version       print flywheel's version
@@ -64,6 +67,8 @@ func main() {
 		err = disconnectCmd(os.Args[2:])
 	case "train":
 		err = trainCmd(os.Args[2:])
+	case "overlay":
+		err = overlayCmd(os.Args[2:])
 	case "rides":
 		err = ridesCmd(os.Args[2:])
 	case "weight":

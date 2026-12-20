@@ -90,6 +90,7 @@ Bluetooth.
 ```bash
 flywheel scan          # list nearby FTMS trainers
 flywheel train         # ride at a prompt (connects, and disconnects when you leave)
+flywheel overlay       # your figures on top of the screen (macOS)
 flywheel rides         # your latest rides
 flywheel weight 72     # your weight in kg, for road speed (default 75)
 ```
@@ -146,6 +147,22 @@ app has unlocked it, so flywheel leaves it alone. The pods speak Zwift's own
 undocumented protocol, worked out by
 [BikeControl](https://github.com/jonasbark/swiftcontrol); a firmware update
 may break it.
+
+### Overlay: watch something while you ride
+
+On macOS, `-overlay` keeps your power, cadence, target, moving time and
+distance in a corner of the screen, on top of everything, a full-screen
+video included:
+
+```bash
+flywheel train -overlay
+```
+
+Clicks go straight through it, and it leaves when you do. `flywheel overlay`
+shows the same thing on its own, for use next to `connect`, and takes the
+placement: `-at top-left` (or `top-right`, the default, `bottom-left`,
+`bottom-right`), `-scale 1.5` for a bigger one, and `-screen 2` for another
+display. Ctrl-c closes it.
 
 ## How it works
 

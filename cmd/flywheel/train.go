@@ -31,7 +31,11 @@ func trainCmd(args []string) error {
 	fs := flag.NewFlagSet("train", flag.ExitOnError)
 	var o connectOpts
 	o.flags(fs)
+	overlay := fs.Bool("overlay", false, "float the live figures over the screen while you ride (macOS)")
 	fs.Parse(args)
+	if *overlay && !overlaySupported {
+		return errOverlayUnsupported
+	}
 
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
@@ -48,6 +52,14 @@ func trainCmd(args []string) error {
 		return err
 	}
 	fmt.Print(trainHelp)
+	if *overlay {
+		stop, err := startOverlay()
+		if err != nil {
+			fmt.Printf("no overlay: %v\n", err)
+		} else {
+			defer stop()
+		}
+	}
 
 	old, err := term.MakeRaw(fd)
 	if err != nil {

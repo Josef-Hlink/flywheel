@@ -31,6 +31,7 @@ type daemon struct {
 	rider  rider
 
 	click    *click // nil unless asked for
+	heart    *heart // nil unless asked for
 	clickMax int    // the buttons' ERG ceiling, W
 
 	// ctl serialises control point use. BLE callbacks never take it: they
@@ -61,12 +62,13 @@ func serveDaemon(args []string) error {
 	idle := fs.Duration("idle", 5*time.Minute, "disconnect after this long without pedalling")
 	useClick := fs.Bool("click", false, "take target changes from a Zwift Click v2 pod")
 	clickMax := fs.Int("click-max", defaultClickMax, "the highest ERG target the pod's buttons go to, W")
+	useHR := fs.Bool("hr", false, "record heart rate from a Bluetooth strap")
 	fs.Parse(args)
 
 	log.SetFlags(log.LstdFlags)
 	ready := os.NewFile(3, "ready")
 	d := &daemon{idle: *idle, quit: make(chan string, 1), last: map[string]int{}, clickMax: *clickMax}
-	ln, err := d.start(*name, *scanFor, *useClick)
+	ln, err := d.start(*name, *scanFor, *useClick, *useHR)
 	if err != nil {
 		fmt.Fprintf(ready, "error %v\n", err)
 		ready.Close()
@@ -77,7 +79,7 @@ func serveDaemon(args []string) error {
 	return d.run(ln)
 }
 
-func (d *daemon) start(name string, scanFor time.Duration, useClick bool) (_ net.Listener, err error) {
+func (d *daemon) start(name string, scanFor time.Duration, useClick, useHR bool) (_ net.Listener, err error) {
 	// Before scanning, so a broken database fails connect, not the ride.
 	if d.db, err = openDB(); err != nil {
 		return nil, err
@@ -107,16 +109,25 @@ func (d *daemon) start(name string, scanFor time.Duration, useClick bool) (_ net
 	if err := adapter.Enable(); err != nil {
 		return nil, fmt.Errorf("enable bluetooth: %w", err)
 	}
-	if useClick {
-		d.click = newClick(adapter)
+	if useClick || useHR {
+		seek := newSeeker(adapter)
+		if useClick {
+			d.click = newClick(seek)
+		}
+		if useHR {
+			d.heart = newHeart(seek)
+		}
 	}
 	adapter.SetConnectionStateHandler(func(dev bluetooth.Device, s bluetooth.ConnectionState) {
 		if s.Connected {
 			return
 		}
-		// The pod sleeps and wakes as it likes; only the trainer going ends
-		// the session.
+		// The pod sleeps and wakes as it likes, and a strap may drop off;
+		// only the trainer going ends the session.
 		if d.click != nil && d.click.disconnected(dev.Address.String()) {
+			return
+		}
+		if d.heart != nil && d.heart.disconnected(dev.Address.String()) {
 			return
 		}
 		d.stop(fmt.Sprintf("trainer disconnected (%v)", s.Err))
@@ -189,12 +200,16 @@ func (d *daemon) start(name string, scanFor time.Duration, useClick bool) (_ net
 	now := time.Now()
 	d.since, d.active = now, now
 	log.Printf("connected to %s, power %d-%d W, idle timeout %s, rider %g kg", c.name, d.power.Min, d.power.Max, d.idle, d.rider.weight())
+	// Only now: the adapter runs one scan at a time, and the trainer's came
+	// first.
 	if d.click != nil {
-		// Only now: the adapter runs one scan at a time, and the trainer's
-		// came first.
 		go d.click.run()
 		go d.followClick()
 		log.Printf("click: looking for the pod, buttons go up to %d W", d.clickMax)
+	}
+	if d.heart != nil {
+		go d.heart.run()
+		log.Print("heart: looking for a strap")
 	}
 	return ln, nil
 }
@@ -232,6 +247,9 @@ func (d *daemon) onBikeData(b []byte) {
 		return
 	}
 	s := sample{T: time.Now(), Power: bd.Power, Cadence: bd.Cadence, Speed: bd.Speed}
+	if d.heart != nil {
+		s.HeartRate = d.heart.latest()
+	}
 	d.mu.Lock()
 	if !d.updated.IsZero() {
 		d.road = roadStep(d.road, d.watts, d.rider.weight(), min(s.T.Sub(d.updated), maxGap))
@@ -293,6 +311,9 @@ func (d *daemon) run(ln net.Listener) error {
 	defer d.db.Close()
 	if d.click != nil {
 		d.click.close()
+	}
+	if d.heart != nil {
+		d.heart.close()
 	}
 	d.ctl.Lock()
 	if !d.released {
@@ -398,7 +419,7 @@ func (d *daemon) status() *status {
 	if d.click != nil {
 		pod = d.click.status()
 	}
-	return &status{
+	st := &status{
 		Click:   pod,
 		Ride:    ride,
 		Trainer: d.t.name,
@@ -411,4 +432,8 @@ func (d *daemon) status() *status {
 		Updated: d.updated,
 		Idle:    d.idle,
 	}
+	if d.heart != nil {
+		st.Heart, st.HeartRate = d.heart.status(), d.heart.latest()
+	}
+	return st
 }

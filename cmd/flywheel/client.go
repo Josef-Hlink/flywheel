@@ -48,6 +48,7 @@ type connectOpts struct {
 	idle    time.Duration
 	click   bool
 	clickMx int
+	hr      bool
 }
 
 // defaultClickMax is how high the pod's buttons take ERG unless told
@@ -60,6 +61,7 @@ func (o *connectOpts) flags(fs *flag.FlagSet) {
 	fs.DurationVar(&o.idle, "idle", 5*time.Minute, "disconnect after this long without pedalling")
 	fs.BoolVar(&o.click, "click", false, "take target changes from a Zwift Click v2: the pod with A, B, Y, Z and +")
 	fs.IntVar(&o.clickMx, "click-max", defaultClickMax, "the highest ERG target the pod's buttons go to, W")
+	fs.BoolVar(&o.hr, "hr", false, "record heart rate from a Bluetooth strap")
 }
 
 func connectCmd(args []string) error {
@@ -98,7 +100,7 @@ func connect(o connectOpts) error {
 	defer r.Close()
 
 	cmd := exec.Command(exe, "_daemon", "-n", o.name, "-t", o.scanFor.String(), "-idle", o.idle.String(),
-		fmt.Sprintf("-click=%t", o.click), "-click-max", strconv.Itoa(o.clickMx))
+		fmt.Sprintf("-click=%t", o.click), "-click-max", strconv.Itoa(o.clickMx), fmt.Sprintf("-hr=%t", o.hr))
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.ExtraFiles = []*os.File{w} // fd 3: the ready line
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -118,6 +120,9 @@ func connect(o connectOpts) error {
 		fmt.Printf("connected to %s; disconnects after %s without pedalling\n", strings.TrimPrefix(line, "ok "), o.idle)
 		if o.click {
 			fmt.Println("looking for the Click: press a button on the A/B/Y/Z pod to wake it")
+		}
+		if o.hr {
+			fmt.Println("looking for a heart rate strap: put it on to wake it")
 		}
 		return nil
 	case strings.HasPrefix(line, "error "):
@@ -158,6 +163,9 @@ func statusCmd(args []string) error {
 	}
 	if st.Speed != nil {
 		fmt.Printf("speed    %.1f km/h\n", *st.Speed)
+	}
+	if st.HeartRate != nil {
+		fmt.Printf("heart    %d bpm\n", *st.HeartRate)
 	}
 	return nil
 }
@@ -210,6 +218,9 @@ func liveData(st *status) string {
 	}
 	if st.Speed != nil {
 		parts = append(parts, fmt.Sprintf("%4.1f km/h", *st.Speed))
+	}
+	if st.HeartRate != nil {
+		parts = append(parts, fmt.Sprintf("%3d bpm", *st.HeartRate))
 	}
 	return strings.Join(parts, "   ")
 }

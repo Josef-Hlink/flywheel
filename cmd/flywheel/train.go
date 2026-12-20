@@ -130,7 +130,7 @@ func feed(out io.Writer, done <-chan struct{}) {
 	defer tick.Stop()
 	var last time.Time
 	wasIdle := false
-	pod := ""
+	pod, strap := "", ""
 	for {
 		select {
 		case <-done:
@@ -154,6 +154,15 @@ func feed(out io.Writer, done <-chan struct{}) {
 				fmt.Fprintln(out, "Click asleep or out of reach; press a button on it to wake it")
 			}
 			pod = st.Click
+		}
+		if st.Heart != strap {
+			switch {
+			case st.Heart == "connected":
+				fmt.Fprintln(out, "heart rate strap connected")
+			case strap == "connected":
+				fmt.Fprintln(out, "lost the heart rate strap; looking for it again")
+			}
+			strap = st.Heart
 		}
 		if st.Updated.IsZero() || st.Updated.Equal(last) {
 			continue

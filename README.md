@@ -195,6 +195,21 @@ undocumented protocol, worked out by
 [BikeControl](https://github.com/jonasbark/swiftcontrol); a firmware update
 may break it.
 
+### Heart rate
+
+With `-hr`, `train`, `ride` and `connect` also read a Bluetooth heart rate
+strap, or a watch that broadcasts its heart rate:
+
+```bash
+flywheel ride -hr
+```
+
+Put the strap on first: most only switch on against your skin. flywheel
+connects to the first one it sees, and looks for it again if it drops off.
+Your heart rate then shows next to your power, is saved with every sample,
+and goes into the FIT file. A strap that takes a single Bluetooth connection,
+like a Polar H9, has to be free: close the app on your phone that holds it.
+
 ### Overlay: watch something while you ride
 
 On macOS, `-overlay` on `train` or `ride` keeps your power, cadence, target, moving time and

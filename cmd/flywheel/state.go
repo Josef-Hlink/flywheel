@@ -142,6 +142,9 @@ type status struct {
 	Updated time.Time     `json:"updated"`         // last Indoor Bike Data
 	Idle    time.Duration `json:"idle"`            // auto-disconnect after this long without pedalling
 	Click   string        `json:"click,omitempty"` // searching or connected, if a Zwift Click pod was asked for
+	Heart   string        `json:"heart,omitempty"` // likewise for a heart rate strap
+	// HeartRate is in bpm, nil without a recent reading from the strap.
+	HeartRate *int `json:"heart_rate,omitempty"`
 	// Ride is the ride so far, nil before the first pedal stroke. In the
 	// reply to disconnect it's the finished ride, with an ID if it was saved.
 	Ride *rideSummary `json:"ride,omitempty"`

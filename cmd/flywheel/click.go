@@ -2,9 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
-	"sync"
-	"time"
 
 	"tinygo.org/x/bluetooth"
 )
@@ -141,137 +138,34 @@ func clickTarget(btn clickButton, mode string, target int, last map[string]int, 
 	return mode, value, value != target
 }
 
-// click keeps looking for the pod and holds the link to it while it's awake.
+// click holds the link to the pod while it's awake. It sleeps when left
+// alone and only advertises once a button wakes it.
 type click struct {
-	adapter *bluetooth.Adapter
+	*companion
 	presses chan clickButton
-	gone    chan struct{} // the pod disconnected
-
-	mu    sync.Mutex
-	addr  string // of the pod being connected or connected, else ""
-	dev   *bluetooth.Device
-	state string // searching or connected
-	quit  bool
 }
 
-func newClick(adapter *bluetooth.Adapter) *click {
-	return &click{
-		adapter: adapter,
-		presses: make(chan clickButton, 8),
-		gone:    make(chan struct{}, 1),
-		state:   "searching",
-	}
-}
-
-func (c *click) status() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.state
-}
-
-// disconnected is for the adapter's connection handler: it reports whether
-// addr was the pod, and if so wakes run to look for it again.
-func (c *click) disconnected(addr string) bool {
-	c.mu.Lock()
-	ours := c.addr != "" && c.addr == addr
-	c.mu.Unlock()
-	if ours {
-		select {
-		case c.gone <- struct{}{}:
-		default:
-		}
-	}
-	return ours
-}
-
-// run scans for the pod, connects and waits for it to drop off again, for
-// as long as the process lives. The pod sleeps when left alone and only
-// advertises once a button wakes it, so the scan has no deadline.
-func (c *click) run() {
-	for {
-		addr, err := c.find()
-		if err != nil {
-			log.Printf("click: scan: %v", err)
-			time.Sleep(5 * time.Second)
-			continue
-		}
-		c.mu.Lock()
-		if c.quit {
-			c.mu.Unlock()
-			return
-		}
-		c.addr = addr.String()
-		c.mu.Unlock()
-		for len(c.gone) > 0 {
-			<-c.gone
-		}
-
-		dev, err := c.connect(addr)
-		if err != nil {
-			log.Printf("click: %v", err)
-			c.mu.Lock()
-			c.addr = ""
-			c.mu.Unlock()
-			time.Sleep(2 * time.Second)
-			continue
-		}
-		c.mu.Lock()
-		c.dev, c.state = dev, "connected"
-		quit := c.quit
-		c.mu.Unlock()
-		if quit {
-			dev.Disconnect()
-			return
-		}
-		log.Printf("click: connected to the pod at %s", addr.String())
-
-		<-c.gone
-		c.mu.Lock()
-		c.addr, c.dev, c.state = "", nil, "searching"
-		quit = c.quit
-		c.mu.Unlock()
-		if quit {
-			return
-		}
-		log.Print("click: pod disconnected; press a button on it to wake it")
-	}
-}
-
-func (c *click) find() (bluetooth.Address, error) {
-	var addr bluetooth.Address
-	found := false
-	err := c.adapter.Scan(func(a *bluetooth.Adapter, r bluetooth.ScanResult) {
-		if found {
-			return
-		}
+func newClick(seek *seeker) *click {
+	c := &click{presses: make(chan clickButton, 8)}
+	c.companion = newCompanion("click", seek, func(r bluetooth.ScanResult) bool {
 		for _, m := range r.ManufacturerData() {
 			if m.CompanyID == zwiftCompanyID && len(m.Data) > 0 && m.Data[0] == clickRightSide {
-				addr, found = r.Address, true
-				a.StopScan()
-				return
+				return true
 			}
 		}
-	})
-	return addr, err
+		return false
+	}, c.subscribe)
+	return c
 }
 
-func (c *click) connect(addr bluetooth.Address) (_ *bluetooth.Device, err error) {
-	dev, err := c.adapter.Connect(addr, bluetooth.ConnectionParams{})
-	if err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			dev.Disconnect()
-		}
-	}()
+func (c *click) subscribe(dev bluetooth.Device) error {
 	svcs, err := dev.DiscoverServices([]bluetooth.UUID{clickService})
 	if err != nil {
-		return nil, fmt.Errorf("discover service: %w", err)
+		return fmt.Errorf("discover service: %w", err)
 	}
 	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{clickAsync, clickSyncRX, clickSyncTX})
 	if err != nil {
-		return nil, fmt.Errorf("discover characteristics: %w", err)
+		return fmt.Errorf("discover characteristics: %w", err)
 	}
 
 	var down clickButton // only the notification callback touches it
@@ -292,25 +186,13 @@ func (c *click) connect(addr bluetooth.Address) (_ *bluetooth.Device, err error)
 		}
 	})
 	if err != nil {
-		return nil, fmt.Errorf("subscribe to buttons: %w", err)
+		return fmt.Errorf("subscribe to buttons: %w", err)
 	}
 	if err := chars[2].EnableNotifications(func([]byte) {}); err != nil {
-		return nil, fmt.Errorf("subscribe to replies: %w", err)
+		return fmt.Errorf("subscribe to replies: %w", err)
 	}
 	if _, err := chars[1].WriteWithoutResponse(clickStart); err != nil {
-		return nil, fmt.Errorf("start: %w", err)
+		return fmt.Errorf("start: %w", err)
 	}
-	return &dev, nil
-}
-
-// close drops the link for good. BlueZ would otherwise keep it up after the
-// process has gone.
-func (c *click) close() {
-	c.mu.Lock()
-	c.quit = true
-	dev := c.dev
-	c.mu.Unlock()
-	if dev != nil {
-		dev.Disconnect()
-	}
+	return nil
 }

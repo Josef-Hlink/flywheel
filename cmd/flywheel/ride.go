@@ -256,7 +256,7 @@ func (s *rideScreen) setter() {
 	}
 }
 
-// nudge moves the target by small or big steps: watts in ERG, a tenth of
+// nudge moves the target by small or big steps: watts in ERG, a fifth of
 // that in percent otherwise. From nothing it starts ERG gently.
 func (s *rideScreen) nudge(watts int) {
 	mode, value := s.target()
@@ -587,6 +587,14 @@ func renderRide(v rideView, w, h int) []string {
 	if st.Click == "connected" {
 		state = cBlue + "◆ " + cReset + state
 	}
+	// With a strap asked for, the heart rate: blank while there's no reading.
+	bpm := ""
+	if st.Heart != "" {
+		bpm = cDim + " -- bpm" + cReset
+		if st.HeartRate != nil {
+			bpm = cRed + fmt.Sprintf("%3d", *st.HeartRate) + cDim + " bpm" + cReset
+		}
+	}
 
 	clockLine := func(width int) string {
 		if v.goal <= 0 {
@@ -618,8 +626,11 @@ func renderRide(v rideView, w, h int) []string {
 	var lines []string
 	if w < 38 || h < 11 {
 		// Compact: what you'd glance at, in as many lines as there are.
-		lines = append(lines, spread(pc+cBold+fmt.Sprintf("%d W", power)+cReset+"  "+chip,
-			cText+fmt.Sprintf("%.0f rpm  %.1f km/h", cadence, speed)+cReset, inner))
+		right := cText + fmt.Sprintf("%.0f rpm  %.1f km/h", cadence, speed) + cReset
+		if bpm != "" {
+			right = bpm + "  " + cText + fmt.Sprintf("%.0f rpm", cadence) + cReset
+		}
+		lines = append(lines, spread(pc+cBold+fmt.Sprintf("%d W", power)+cReset+"  "+chip, right, inner))
 		if h >= 2 {
 			lines = append(lines, clockLine(inner))
 		}
@@ -637,6 +648,10 @@ func renderRide(v rideView, w, h int) []string {
 			cText + fmt.Sprintf("%.2f", ride.DistanceKM) + cDim + " km" + cReset,
 			cText + fmt.Sprintf("%.0f", ride.AvgPower) + cDim + " W avg" + cReset,
 			cText + fmt.Sprintf("%.0f", ride.EnergyKJ) + cDim + " kJ" + cReset,
+		}
+		if bpm != "" {
+			// Five rows next to the digits: the heart rate takes the work's.
+			side = [5]string{bpm, side[0], side[1], side[2], side[3]}
 		}
 		for r, row := range big(power) {
 			left := pc + row + cReset

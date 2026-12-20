@@ -129,6 +129,7 @@ type trackPoint struct {
 	unix    int64
 	power   int64   // W, -1 if unknown
 	cadence int64   // rpm, -1 if unknown
+	hr      int64   // bpm, -1 if unknown
 	speed   float64 // m/s
 	dist    float64 // m
 }
@@ -139,7 +140,7 @@ type trackPoint struct {
 func track(ss []sample, riderKG float64) []trackPoint {
 	var out []trackPoint
 	var power, v, metres float64
-	p := trackPoint{power: -1, cadence: -1}
+	p := trackPoint{power: -1, cadence: -1, hr: -1}
 	for i, s := range ss {
 		if i > 0 {
 			dt := min(s.T.Sub(ss[i-1].T), maxGap)
@@ -153,6 +154,10 @@ func track(ss []sample, riderKG float64) []trackPoint {
 		}
 		if s.Cadence != nil {
 			p.cadence = int64(math.Round(*s.Cadence))
+		}
+		p.hr = -1
+		if s.HeartRate != nil {
+			p.hr = int64(*s.HeartRate)
 		}
 		p.unix, p.speed, p.dist = s.T.Unix(), v, metres
 		if n := len(out); n > 0 && out[n-1].unix == p.unix {
@@ -229,6 +234,7 @@ func encodeFIT(ss []sample, riderKG float64) ([]byte, error) {
 			fu16(6, int64(math.Round(p.speed*1000))), // speed, mm/s
 			fu16(7, p.power),
 			fu8(4, p.cadence),
+			fu8(3, p.hr),
 		)
 	}
 	w.msg(fitEvent, fu32(253, end), fe(0, 0), fe(1, 4)) // timer stop all
@@ -252,6 +258,10 @@ func encodeFIT(ss []sample, riderKG float64) ([]byte, error) {
 	joules := int64(math.Round(sum.EnergyKJ * 1000))
 	maxSpd := int64(math.Round(maxSpeed * 1000))
 	avgPower := int64(math.Round(sum.AvgPower))
+	var avgHR, maxHR int64 = -1, -1
+	if sum.AvgHR > 0 {
+		avgHR, maxHR = int64(math.Round(sum.AvgHR)), int64(sum.MaxHR)
+	}
 
 	w.msg(fitLap,
 		fu16(254, 0), // message_index
@@ -262,6 +272,7 @@ func encodeFIT(ss []sample, riderKG float64) ([]byte, error) {
 		fu16(11, kcal),
 		fu16(13, avgSpeed), fu16(14, maxSpd),
 		fu8(17, avgCadence), fu8(18, maxCadence),
+		fu8(15, avgHR), fu8(16, maxHR),
 		fu16(19, avgPower), fu16(20, int64(sum.MaxPower)),
 		fe(25, 2), fe(39, 6), // cycling, indoor
 		fu32(41, joules),
@@ -275,6 +286,7 @@ func encodeFIT(ss []sample, riderKG float64) ([]byte, error) {
 		fu32(7, elapsed), fu32(8, moving), fu32(9, dist),
 		fu16(11, kcal),
 		fu16(14, avgSpeed), fu16(15, maxSpd),
+		fu8(16, avgHR), fu8(17, maxHR),
 		fu8(18, avgCadence), fu8(19, maxCadence),
 		fu16(20, avgPower), fu16(21, int64(sum.MaxPower)),
 		fu16(25, 0), fu16(26, 1), // first lap, laps

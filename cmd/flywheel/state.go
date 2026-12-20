@@ -63,9 +63,11 @@ func saveTrainer(t savedTrainer) error {
 // defaultWeightKG stands in until you set yours.
 const defaultWeightKG = 75
 
-// rider is what the road model needs to know about you.
+// rider is what the road model and the zones need to know about you.
 type rider struct {
 	WeightKG float64 `json:"weight_kg,omitempty"`
+	FTP      int     `json:"ftp,omitempty"`    // W, for power zones
+	MaxHR    int     `json:"max_hr,omitempty"` // bpm, for heart rate zones
 }
 
 // weight is the rider's weight in kg, or the default if it's unset.

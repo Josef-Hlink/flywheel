@@ -44,6 +44,8 @@ commands:
   fit [ride]    write a ride (default: your latest) as a FIT file, for Garmin
                 Connect, Strava and the like
   weight [kg]   show or set your weight, for road speed (default 75 kg)
+  ftp [W]       show or set your FTP, for power zones
+  maxhr [bpm]   show or set your maximum heart rate, for heart rate zones
   version       print flywheel's version
 
 Every ride with over 10 seconds of pedalling is saved to
@@ -84,6 +86,10 @@ func main() {
 		err = ridesCmd(os.Args[2:])
 	case "weight":
 		err = weightCmd(os.Args[2:])
+	case "ftp":
+		err = ftpCmd(os.Args[2:])
+	case "maxhr":
+		err = maxHRCmd(os.Args[2:])
 	case "probe": // hidden diagnostic, not in usage
 		err = probe(os.Args[2:])
 	case "_daemon": // spawned by connect

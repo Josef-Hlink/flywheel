@@ -32,11 +32,24 @@ func TestOverlayCells(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		cells := overlayCells(&tt.st)
+		cells := overlayCells(&tt.st, 0)
 		for i, c := range cells {
 			if c.value != tt.want[i] {
 				t.Errorf("%s: cell %d (%s) = %q, want %q", tt.name, i, c.label, c.value, tt.want[i])
 			}
+		}
+	}
+}
+
+func TestOverlayCountsDown(t *testing.T) {
+	st := status{Ride: &rideSummary{Moving: 24*time.Minute + 10*time.Second}}
+	for goal, want := range map[time.Duration]string{
+		0:                "TIME",
+		time.Hour:        "35:50 LEFT",
+		20 * time.Minute: "DONE +4:10",
+	} {
+		if c := overlayCells(&st, goal)[3]; c.label != want || c.value != "24:10" {
+			t.Errorf("goal %s: %q over %q, want 24:10 over %q", goal, c.value, c.label, want)
 		}
 	}
 }

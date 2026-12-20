@@ -37,7 +37,7 @@ func overlayCmd(args []string) error {
 		return fmt.Errorf("-screen %d: there are %d", o.screen, n)
 	}
 
-	go watchOverlay(func(cells []overlayCell, note string) {
+	go watchOverlay(o.goal, func(cells []overlayCell, note string) {
 		for i, c := range cells {
 			label, value := C.CString(c.label), C.CString(c.value)
 			C.overlaySet(C.int(i), label, value)
@@ -48,6 +48,6 @@ func overlayCmd(args []string) error {
 		C.overlayNote(n)
 		C.free(unsafe.Pointer(n))
 	})
-	C.overlayRun(C.int(len(overlayCells(&status{}))), C.int(overlayCorners[o.at]), C.int(o.screen), C.double(o.scale))
+	C.overlayRun(C.int(len(overlayCells(&status{}, 0))), C.int(overlayCorners[o.at]), C.int(o.screen), C.double(o.scale))
 	return nil // not reached: the app runs until the process is killed
 }

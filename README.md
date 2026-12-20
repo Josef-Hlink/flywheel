@@ -91,6 +91,7 @@ Bluetooth.
 flywheel scan          # list nearby FTMS trainers
 flywheel train         # ride at a prompt (connects, and disconnects when you leave)
 flywheel overlay       # your figures on top of the screen (macOS)
+flywheel ride 150w     # ride at a dashboard, towards a goal
 flywheel rides         # your latest rides
 flywheel fit           # your latest ride as a FIT file, for Garmin Connect or Strava
 flywheel weight 72     # your weight in kg, for road speed (default 75)
@@ -118,10 +119,40 @@ flywheel status -w     # one live line, with peak power
 flywheel disconnect    # release the trainer
 ```
 
+### A dashboard: `ride`
+
+`flywheel ride` is `train` on one screen that redraws in place: your power in
+large digits, coloured by how it sits against the ERG target, with cadence,
+speed, distance and a graph of the ride beside it, and a progress bar for the
+ride's length.
+
+```bash
+flywheel ride 150w            # an hour in ERG at 150 W
+flywheel ride -for 90m -click -overlay 150w
+```
+
+It lays itself out for whatever size the terminal has, down to two lines.
+With `-overlay` (macOS) the [overlay](#overlay-watch-something-while-you-ride)
+carries the figures over a video, with the time left of the ride under the
+clock.
+
+| key          | does                                             |
+| ------------ | ------------------------------------------------ |
+| `↑` `↓`      | 5 W up or down (1% in resistance mode)           |
+| `→` `←`      | 25 W up or down (5%)                             |
+| `180` enter  | a new target in the current mode                 |
+| `180w` `30%` | a new target in ERG, or in resistance mode       |
+| `q`          | end the ride, after a `y`                        |
+| `d`          | leave the screen; `flywheel ride` comes back     |
+
+The arrows never take ERG past 500 W. The trainer is released after 15
+minutes without pedalling instead of 5. If it drops off mid-ride, `r`
+reconnects and puts the target back.
+
 ### FIT files
 
-`flywheel fit` writes a ride as a FIT file next to the rides database and
-prints where:
+When `ride` ends it writes the ride as a FIT file next to the rides database
+and prints where. `flywheel fit` does the same for any ride:
 
 ```bash
 flywheel fit                  # your latest ride
@@ -166,7 +197,7 @@ may break it.
 
 ### Overlay: watch something while you ride
 
-On macOS, `-overlay` keeps your power, cadence, target, moving time and
+On macOS, `-overlay` on `train` or `ride` keeps your power, cadence, target, moving time and
 distance in a corner of the screen, on top of everything, a full-screen
 video included:
 
@@ -178,7 +209,7 @@ Clicks go straight through it, and it leaves when you do. `flywheel overlay`
 shows the same thing on its own, for use next to `connect`, and takes the
 placement: `-at top-left` (or `top-right`, the default, `bottom-left`,
 `bottom-right`), `-scale 1.5` for a bigger one, and `-screen 2` for another
-display. Ctrl-c closes it.
+display. `-for 1h` counts the time down to a ride's length. Ctrl-c closes it.
 
 ## How it works
 

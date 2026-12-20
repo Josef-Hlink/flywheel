@@ -19,7 +19,8 @@ const overlayBlank = "–"
 
 // overlayCells is what the overlay shows for st: power, cadence, the
 // target, moving time and distance. A figure without recent data is blank.
-func overlayCells(st *status) []overlayCell {
+// With a goal, the time's label counts down to it.
+func overlayCells(st *status, goal time.Duration) []overlayCell {
 	cells := []overlayCell{
 		{"W", overlayBlank},
 		{"RPM", overlayBlank},
@@ -43,6 +44,13 @@ func overlayCells(st *status) []overlayCell {
 	}
 	if st.Ride != nil {
 		cells[3].value = clock(st.Ride.Moving)
+		switch left := goal - st.Ride.Moving; {
+		case goal <= 0:
+		case left > 0:
+			cells[3].label = clock(left) + " LEFT"
+		default:
+			cells[3].label = "DONE +" + clock(-left)
+		}
 		cells[4].value = fmt.Sprintf("%.1f", st.Ride.DistanceKM)
 	}
 	return cells
@@ -53,6 +61,7 @@ type overlayOpts struct {
 	at     string
 	scale  float64
 	screen int
+	goal   time.Duration
 }
 
 var overlayCorners = map[string]int{"top-left": 0, "top-right": 1, "bottom-left": 2, "bottom-right": 3}
@@ -63,6 +72,7 @@ func parseOverlayOpts(args []string) (overlayOpts, error) {
 	fs.StringVar(&o.at, "at", "top-right", "corner: top-left, top-right, bottom-left or bottom-right")
 	fs.Float64Var(&o.scale, "scale", 1, "size, as a factor")
 	fs.IntVar(&o.screen, "screen", 0, "which screen, counting from 1 (default: the one your terminal is on)")
+	fs.DurationVar(&o.goal, "for", 0, "the ride's length: the time counts down to it")
 	fs.Parse(args)
 	if _, ok := overlayCorners[o.at]; !ok {
 		return o, fmt.Errorf("-at %s: not a corner; try top-left, top-right, bottom-left or bottom-right", o.at)
@@ -76,21 +86,21 @@ func parseOverlayOpts(args []string) (overlayOpts, error) {
 // watchOverlay feeds the overlay from the background process until the
 // program ends. It keeps going while there's no connection, so the overlay
 // can be up before connect and stay up between rides.
-func watchOverlay(set func(cells []overlayCell, note string)) {
+func watchOverlay(goal time.Duration, set func(cells []overlayCell, note string)) {
 	for {
 		st, err := call(request{Cmd: "status"})
 		if err != nil {
 			set(nil, "flywheel: not connected")
 		} else {
-			set(overlayCells(st), "")
+			set(overlayCells(st, goal), "")
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 }
 
-// startOverlay runs flywheel overlay as a child, for train. The returned
-// function closes it.
-func startOverlay() (stop func(), err error) {
+// startOverlay runs flywheel overlay as a child, for train and ride. The
+// returned function closes it.
+func startOverlay(args ...string) (stop func(), err error) {
 	if !overlaySupported {
 		return nil, errOverlayUnsupported
 	}
@@ -98,7 +108,7 @@ func startOverlay() (stop func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(exe, "overlay")
+	cmd := exec.Command(exe, append([]string{"overlay"}, args...)...)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err

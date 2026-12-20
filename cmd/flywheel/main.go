@@ -33,8 +33,12 @@ commands:
                 (connects first if need be, and then disconnects when you leave)
                 -click: a Zwift Click v2's A/B/Y/Z pod nudges the target too
                 -overlay: with the overlay below, for as long as you ride
+  ride [150w]   train as a dashboard: big numbers, a progress bar for the hour
+                (-for 90m), arrow keys for the target, and a FIT file at the end
+                -click and -overlay as for train
   overlay       float your live figures over the screen, full-screen video
-                included (macOS; -at top-left, -scale 1.5, -screen 2)
+                included (macOS; -at top-left, -scale 1.5, -screen 2,
+                -for 1h to count down)
   rides [-n 20] list your latest rides
   fit [ride]    write a ride (default: your latest) as a FIT file, for Garmin
                 Connect, Strava and the like
@@ -71,6 +75,8 @@ func main() {
 		err = trainCmd(os.Args[2:])
 	case "overlay":
 		err = overlayCmd(os.Args[2:])
+	case "ride":
+		err = rideCmd(os.Args[2:])
 	case "fit":
 		err = fitCmd(os.Args[2:])
 	case "rides":

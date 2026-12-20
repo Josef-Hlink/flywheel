@@ -10,50 +10,127 @@ import (
 	"time"
 )
 
-// overlayCell is one figure on the overlay: a value over a small label.
+// overlayCell is one figure on the overlay: a value over a small label, and
+// for the live figures a small graph of the last few minutes underneath.
 type overlayCell struct {
 	label, value string
+
+	span    float64   // the least the graph's height stands for; 0: no graph
+	colour  uint32    // of the graph and the label, 0xRRGGBB
+	reading *float64  // what the graph gets now, nil while the figure is blank
+	graph   []float64 // filled in by overlayHistory
 }
 
 const overlayBlank = "–"
 
-// overlayCells is what the overlay shows for st: power, cadence, the
-// target, moving time and distance. A figure without recent data is blank.
-// With a goal, the time's label counts down to it.
+// overlayCells is what the overlay shows for st: power, cadence and speed,
+// the target, moving time and distance, and the heart rate after the power
+// if a strap was asked for. A figure without recent data is blank. With a
+// goal, the time's label counts down to it.
 func overlayCells(st *status, goal time.Duration) []overlayCell {
-	cells := []overlayCell{
-		{"W", overlayBlank},
-		{"RPM", overlayBlank},
-		{"TARGET", overlayBlank},
-		{"TIME", overlayBlank},
-		{"KM", overlayBlank},
-	}
+	// The colours are the ride dashboard's, Tokyo Night's.
+	power := overlayCell{label: "W", value: overlayBlank, span: 100, colour: 0xffc777}
+	bpm := overlayCell{label: "BPM", value: overlayBlank, span: 20, colour: 0xff757f}
+	cadence := overlayCell{label: "RPM", value: overlayBlank, span: 20, colour: 0x82aaff}
+	speed := overlayCell{label: "KM/H", value: overlayBlank, span: 10, colour: 0xc3e88d}
+	target := overlayCell{label: "TARGET", value: overlayBlank}
+	moving := overlayCell{label: "TIME", value: overlayBlank}
+	dist := overlayCell{label: "KM", value: overlayBlank}
+
 	if fresh(st) {
 		if st.Power != nil {
-			cells[0].value = strconv.Itoa(int(*st.Power))
+			v := float64(*st.Power)
+			power.value, power.reading = strconv.Itoa(int(*st.Power)), &v
 		}
 		if st.Cadence != nil {
-			cells[1].value = fmt.Sprintf("%.0f", *st.Cadence)
+			cadence.value, cadence.reading = fmt.Sprintf("%.0f", *st.Cadence), st.Cadence
 		}
+		if st.Speed != nil {
+			speed.value, speed.reading = fmt.Sprintf("%.1f", *st.Speed), st.Speed
+		}
+	}
+	if st.HeartRate != nil {
+		v := float64(*st.HeartRate)
+		bpm.value, bpm.reading = strconv.Itoa(*st.HeartRate), &v
 	}
 	switch st.Mode {
 	case modeERG:
-		cells[2] = overlayCell{"ERG W", strconv.Itoa(st.Target)}
+		target.label, target.value = "ERG W", strconv.Itoa(st.Target)
 	case modeResistance:
-		cells[2] = overlayCell{"RESISTANCE", fmt.Sprintf("%d%%", st.Target)}
+		target.label, target.value = "RESISTANCE", fmt.Sprintf("%d%%", st.Target)
 	}
 	if st.Ride != nil {
-		cells[3].value = clock(st.Ride.Moving)
+		moving.value = clock(st.Ride.Moving)
 		switch left := goal - st.Ride.Moving; {
 		case goal <= 0:
 		case left > 0:
-			cells[3].label = clock(left) + " LEFT"
+			moving.label = clock(left) + " LEFT"
 		default:
-			cells[3].label = "DONE +" + clock(-left)
+			moving.label = "DONE +" + clock(-left)
 		}
-		cells[4].value = fmt.Sprintf("%.1f", st.Ride.DistanceKM)
+		dist.value = fmt.Sprintf("%.1f", st.Ride.DistanceKM)
 	}
-	return cells
+
+	cells := []overlayCell{power}
+	if st.Heart != "" {
+		cells = append(cells, bpm)
+	}
+	return append(cells, cadence, speed, target, moving, dist)
+}
+
+// overlayWindow is how far back the overlay's graphs go.
+const overlayWindow = 10 * time.Minute
+
+// overlayHistory keeps what the graphs show: a reading per figure for every
+// sample the trainer sent in the last overlayWindow.
+type overlayHistory struct {
+	last   time.Time // the sample the history ends on
+	times  []time.Time
+	values map[string][]float64 // by label, each as long as times
+}
+
+// add takes the cells of st into the history, if st is a new sample, and
+// gives each cell with a graph its readings. A blank figure repeats its
+// last reading, or starts at its first, so the graphs stay in step.
+func (h *overlayHistory) add(st *status, cells []overlayCell) {
+	if h.values == nil {
+		h.values = map[string][]float64{}
+	}
+	if fresh(st) && st.Updated.After(h.last) {
+		h.last = st.Updated
+		h.times = append(h.times, st.Updated)
+		for _, c := range cells {
+			if c.span == 0 {
+				continue
+			}
+			vs := h.values[c.label]
+			switch {
+			case c.reading != nil:
+				for len(vs) < len(h.times)-1 {
+					vs = append(vs, *c.reading)
+				}
+				vs = append(vs, *c.reading)
+			case len(vs) > 0:
+				vs = append(vs, vs[len(vs)-1])
+			}
+			h.values[c.label] = vs
+		}
+		old := 0
+		for old < len(h.times) && st.Updated.Sub(h.times[old]) > overlayWindow {
+			old++
+		}
+		if old > 0 {
+			h.times = h.times[old:]
+			for k, vs := range h.values {
+				h.values[k] = vs[min(old, len(vs)):]
+			}
+		}
+	}
+	for i, c := range cells {
+		if c.span > 0 {
+			cells[i].graph = h.values[c.label]
+		}
+	}
 }
 
 // overlayOpts are the flags of overlay.
@@ -87,12 +164,15 @@ func parseOverlayOpts(args []string) (overlayOpts, error) {
 // program ends. It keeps going while there's no connection, so the overlay
 // can be up before connect and stay up between rides.
 func watchOverlay(goal time.Duration, set func(cells []overlayCell, note string)) {
+	var hist overlayHistory
 	for {
 		st, err := call(request{Cmd: "status"})
 		if err != nil {
 			set(nil, "flywheel: not connected")
 		} else {
-			set(overlayCells(st, goal), "")
+			cells := overlayCells(st, goal)
+			hist.add(st, cells)
+			set(cells, "")
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

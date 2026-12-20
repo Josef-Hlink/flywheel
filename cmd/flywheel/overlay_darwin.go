@@ -7,6 +7,8 @@ package main
 
 int overlayScreens(void);
 void overlayRun(int cells, int corner, int screen, double scale);
+void overlayCount(int cells);
+void overlayGraph(int i, const double *values, int n, double span, unsigned colour);
 void overlaySet(int i, const char *label, const char *value);
 void overlayNote(const char *note);
 */
@@ -38,11 +40,19 @@ func overlayCmd(args []string) error {
 	}
 
 	go watchOverlay(o.goal, func(cells []overlayCell, note string) {
+		if cells != nil {
+			C.overlayCount(C.int(len(cells)))
+		}
 		for i, c := range cells {
 			label, value := C.CString(c.label), C.CString(c.value)
 			C.overlaySet(C.int(i), label, value)
 			C.free(unsafe.Pointer(label))
 			C.free(unsafe.Pointer(value))
+			var first *C.double
+			if len(c.graph) > 0 {
+				first = (*C.double)(unsafe.Pointer(&c.graph[0]))
+			}
+			C.overlayGraph(C.int(i), first, C.int(len(c.graph)), C.double(c.span), C.uint(c.colour)) // copies them
 		}
 		n := C.CString(note)
 		C.overlayNote(n)

@@ -212,9 +212,10 @@ like a Polar H9, has to be free: close the app on your phone that holds it.
 
 ### Overlay: watch something while you ride
 
-On macOS, `-overlay` on `train` or `ride` keeps your power, cadence, target, moving time and
-distance in a corner of the screen, on top of everything, a full-screen
-video included:
+On macOS, `-overlay` on `train` or `ride` keeps your power, cadence, speed,
+target, moving time and distance in a corner of the screen, on top of
+everything, a full-screen video included. Power, cadence, speed and, with
+`-hr`, your heart rate each get a small graph of the last ten minutes:
 
 ```bash
 flywheel train -overlay

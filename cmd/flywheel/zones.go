@@ -18,16 +18,16 @@ func (z zone) ansi() string {
 	return fmt.Sprintf("\033[38;2;%d;%d;%dm", z.R, z.G, z.B)
 }
 
-// The colours run from grey through the cool ones to the warm ones, as on
-// most bike computers, in shades that read on a dark background.
+// The colours are forj's zone ramp (--viz-zone1..7), so a zone looks the
+// same here as in the ride's analysis afterwards.
 var zoneColours = [...][3]uint8{
-	{154, 165, 206}, // grey
-	{130, 170, 255}, // blue
-	{195, 232, 141}, // green
-	{255, 199, 119}, // yellow
-	{255, 150, 108}, // orange
-	{255, 117, 127}, // red
-	{192, 153, 255}, // purple
+	{47, 151, 189},  // #2f97bd
+	{76, 141, 255},  // #4c8dff, speed's blue
+	{20, 171, 125},  // #14ab7d
+	{181, 135, 42},  // #b5872a
+	{250, 65, 96},   // #fa4160, heart rate's red
+	{192, 90, 192},  // #c05ac0
+	{169, 112, 255}, // #a970ff, power's purple
 }
 
 // powerZones are Coggan's seven, each up to a percentage of FTP.
@@ -80,9 +80,7 @@ func hrZone(bpm, maxHR int) (z zone, ok bool) {
 	}
 	for i, hz := range hrZones {
 		if hz.upTo == 0 || (bpm*200+maxHR)/(2*maxHR) <= hz.upTo {
-			// Five zones over seven colours: skip grey's neighbours evenly,
-			// so the top one is red.
-			c := zoneColours[i+min(i, 1)]
+			c := zoneColours[i] // the ramp's first five, as forj does
 			return zone{i + 1, hz.name, c[0], c[1], c[2]}, true
 		}
 	}

@@ -84,7 +84,11 @@ func rideCmd(args []string) error {
 		return err
 	}
 	fmt.Print("\033[?1049h\033[?25l") // alternate screen, no cursor
-	s := &rideScreen{goal: *goal, opts: o, starts: map[int64]bool{}, kick: make(chan struct{}, 1)}
+	who, err := loadRider()
+	if err != nil {
+		return err
+	}
+	s := &rideScreen{ftp: who.FTP, goal: *goal, opts: o, starts: map[int64]bool{}, kick: make(chan struct{}, 1)}
 	end := s.loop(fd)
 	fmt.Print("\033[?25h\033[?1049l")
 	term.Restore(fd, old)
@@ -138,6 +142,7 @@ type rideScreen struct {
 
 	st      *status
 	lost    bool
+	ftp     int       // the rider's, for zones; 0 if unset
 	hist    []float64 // power at every sample of the ride
 	last    time.Time // the sample hist ends on
 	typed   string    // digits of a target being typed
@@ -349,7 +354,7 @@ func (s *rideScreen) reconnect() {
 func (s *rideScreen) view() rideView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := rideView{st: s.st, lost: s.lost, goal: s.goal, hist: s.hist, typed: s.typed, confirm: s.confirm, note: s.note, now: time.Now()}
+	v := rideView{ftp: s.ftp, st: s.st, lost: s.lost, goal: s.goal, hist: s.hist, typed: s.typed, confirm: s.confirm, note: s.note, now: time.Now()}
 	if s.dirty {
 		v.pending, v.wantMode, v.wantValue = true, s.wantMode, s.wantValue
 	}
@@ -409,23 +414,28 @@ type rideView struct {
 	confirm bool
 	note    string
 	now     time.Time
+	ftp     int // W, 0 if unknown
 
 	pending   bool // a target is on its way to the trainer
 	wantMode  string
 	wantValue int
 }
 
-// The palette is Tokyo Night's, which reads on a dark, see-through window.
+// The palette is forj's Anvil theme: cold steel for structure, forge heat
+// only for what's live or asks for action, and the data colours forj plots
+// the same figures in.
 const (
 	cReset  = "\033[0m"
 	cBold   = "\033[1m"
-	cDim    = "\033[38;2;99;109;166m"
-	cText   = "\033[38;2;200;211;245m"
-	cBlue   = "\033[38;2;130;170;255m"
-	cGreen  = "\033[38;2;195;232;141m"
-	cYellow = "\033[38;2;255;199;119m"
-	cRed    = "\033[38;2;255;117;127m"
-	cTrack  = "\033[38;2;59;66;97m"
+	cText   = "\033[38;2;228;236;241m" // --text
+	cDim    = "\033[38;2;129;149;164m" // --muted
+	cSteel  = "\033[38;2;154;187;211m" // --steel-5
+	cTrack  = "\033[38;2;46;75;96m"    // --steel-3
+	cHeat   = "\033[38;2;254;146;0m"   // --accent, molten
+	cPower  = "\033[38;2;169;112;255m" // --viz-power
+	cGreen  = "\033[38;2;20;171;125m"  // --viz-hrv, the sync indicator's good
+	cYellow = "\033[38;2;232;193;74m"  // --viz-risk-warn
+	cRed    = "\033[38;2;224;52;79m"   // --viz-risk-bad
 )
 
 // bigDigits are 3 by 5 pixels; a pixel is drawn two columns wide.
@@ -551,26 +561,26 @@ func renderRide(v rideView, w, h int) []string {
 		unit = "%"
 	}
 
-	// The power's colour says how it sits against the ERG target.
-	pc := cText
-	switch {
-	case power == 0:
+	// The power wears its zone's colour, or forj's power purple without an
+	// FTP to tell zones by.
+	pc, zoneNote := cPower, ""
+	if z, ok := powerZone(power, v.ftp); ok {
+		pc = z.ansi()
+		zoneNote = pc + fmt.Sprintf(" Z%d ", z.N) + cDim + z.Name + cReset
+	}
+	if power == 0 {
 		pc = cDim
-	case mode == modeERG && math.Abs(float64(power-target)) <= math.Max(10, float64(target)/20):
-		pc = cGreen
-	case mode == modeERG:
-		pc = cYellow
 	}
 
 	chip := cDim + "no target: ↑ starts ERG" + cReset
 	switch mode {
 	case modeERG:
-		chip = cBold + cBlue + fmt.Sprintf("ERG %d W", target) + cReset
+		chip = cBold + cSteel + fmt.Sprintf("ERG %d W", target) + cReset
 	case modeResistance:
-		chip = cBold + cBlue + fmt.Sprintf("resistance %d%%", target) + cReset
+		chip = cBold + cSteel + fmt.Sprintf("resistance %d%%", target) + cReset
 	}
 	if v.pending {
-		chip += cDim + " …" + cReset
+		chip += cHeat + " …" + cReset
 	}
 
 	state := cGreen + "● " + cDim + st.Trainer + cReset
@@ -585,7 +595,7 @@ func renderRide(v rideView, w, h int) []string {
 		state = cYellow + "‖ paused" + cReset
 	}
 	if st.Click == "connected" {
-		state = cBlue + "◆ " + cReset + state
+		state = cSteel + "◆ " + cReset + state
 	}
 	// With a strap asked for, the heart rate: blank while there's no reading.
 	bpm := ""
@@ -602,7 +612,7 @@ func renderRide(v rideView, w, h int) []string {
 		}
 		left := cBold + cText + clock(ride.Moving) + cReset
 		right := cDim + clock(v.goal-ride.Moving) + " to go" + cReset
-		colour := cBlue
+		colour := cHeat // the one live thing on the screen
 		if ride.Moving >= v.goal {
 			colour = cGreen
 			right = cGreen + "done, +" + clock(ride.Moving-v.goal) + cReset
@@ -656,7 +666,7 @@ func renderRide(v rideView, w, h int) []string {
 		for r, row := range big(power) {
 			left := pc + row + cReset
 			if r == 4 {
-				left += cDim + " W" + cReset
+				left += cDim + " W" + cReset + zoneNote
 			}
 			lines = append(lines, spread(left, side[r], inner))
 		}
@@ -670,7 +680,7 @@ func renderRide(v rideView, w, h int) []string {
 				top = max(top, p)
 			}
 			floor := sum / float64(len(v.hist)) / 2
-			lines = append(lines, graph(v.hist, inner, rows, floor, max(top, floor+50), cBlue)...)
+			lines = append(lines, graph(v.hist, inner, rows, floor, max(top, floor+50), cPower)...)
 		}
 		lines = append(lines, clockLine(inner), foot)
 	}

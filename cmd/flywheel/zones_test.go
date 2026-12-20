@@ -41,8 +41,8 @@ func TestHRZone(t *testing.T) {
 			t.Errorf("hrZone(%d, %d) = zone %d, %v; want %d", tt.bpm, tt.max, z.N, ok, tt.want)
 		}
 	}
-	if top, _ := hrZone(200, 200); top.R != 255 || top.G != 117 {
-		t.Errorf("the top heart rate zone isn't red: %+v", top)
+	if top, _ := hrZone(200, 200); top.R != 250 || top.G != 65 {
+		t.Errorf("the top heart rate zone isn't forj's heart rate red: %+v", top)
 	}
 	if _, ok := hrZone(150, 0); ok {
 		t.Error("a zone without a maximum heart rate")

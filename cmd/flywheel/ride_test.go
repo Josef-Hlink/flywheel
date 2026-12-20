@@ -22,7 +22,7 @@ func testRideView() rideView {
 			Power: &power, Cadence: &cadence, Speed: &speed, Updated: now,
 			Ride: &rideSummary{Start: now, Moving: 24*time.Minute + 10*time.Second, AvgPower: 148, EnergyKJ: 213, DistanceKM: 12.41},
 		},
-		goal: time.Hour, hist: hist, now: now,
+		goal: time.Hour, hist: hist, now: now, ftp: 300,
 	}
 }
 

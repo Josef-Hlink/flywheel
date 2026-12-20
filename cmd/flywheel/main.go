@@ -36,6 +36,8 @@ commands:
   overlay       float your live figures over the screen, full-screen video
                 included (macOS; -at top-left, -scale 1.5, -screen 2)
   rides [-n 20] list your latest rides
+  fit [ride]    write a ride (default: your latest) as a FIT file, for Garmin
+                Connect, Strava and the like
   weight [kg]   show or set your weight, for road speed (default 75 kg)
   version       print flywheel's version
 
@@ -69,6 +71,8 @@ func main() {
 		err = trainCmd(os.Args[2:])
 	case "overlay":
 		err = overlayCmd(os.Args[2:])
+	case "fit":
+		err = fitCmd(os.Args[2:])
 	case "rides":
 		err = ridesCmd(os.Args[2:])
 	case "weight":

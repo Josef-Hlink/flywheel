@@ -92,6 +92,7 @@ flywheel scan          # list nearby FTMS trainers
 flywheel train         # ride at a prompt (connects, and disconnects when you leave)
 flywheel overlay       # your figures on top of the screen (macOS)
 flywheel rides         # your latest rides
+flywheel fit           # your latest ride as a FIT file, for Garmin Connect or Strava
 flywheel weight 72     # your weight in kg, for road speed (default 75)
 ```
 
@@ -116,6 +117,21 @@ flywheel set 30%       # resistance level
 flywheel status -w     # one live line, with peak power
 flywheel disconnect    # release the trainer
 ```
+
+### FIT files
+
+`flywheel fit` writes a ride as a FIT file next to the rides database and
+prints where:
+
+```bash
+flywheel fit                  # your latest ride
+flywheel fit -o ride.fit 12   # ride 12, to a file of your choosing
+flywheel fit 12 13            # two rides joined into one activity
+```
+
+The file is an indoor cycling activity with power, cadence, and the speed and
+distance of the road model (see below), so an upload shows the ride you'd
+have had on the road instead of your trainer's flywheel speed.
 
 ### Buttons: Zwift Click v2
 
